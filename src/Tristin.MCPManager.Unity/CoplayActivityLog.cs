@@ -1,73 +1,77 @@
+using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 
 namespace Tristin.MCPManager.Unity;
 
-/// <summary>Reads the recent tool activity written by Coplay inside the Unity project.</summary>
+/// <summary>One completed Coplay tool call.</summary>
 public sealed record ActivityEntry(string Summary, string Details, bool Failed, bool IsChange);
 
-public sealed class CoplayActivityLog
+/// <summary>Receives in-memory activity for a single editor process.</summary>
+public sealed class CoplayActivityLog : IDisposable
 {
-    private const int MaxReadBytes = 256 * 1024;
-    private const int MaxEntries = 60;
-
     private readonly List<ActivityEntry> _entries = [];
-    private long _offset;
-    private DateTime _lastWrite;
-    private byte[] _anchor = [];
-    private readonly string _path;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly NamedPipeServerStream _pipe;
 
-    public CoplayActivityLog(string projectPath)
+    public CoplayActivityLog(int processId)
     {
-        _path = Path.Combine(projectPath, "Assets", "UnityMCP", "Log", "mcp.log");
+        _pipe = new NamedPipeServerStream($"Tristin.UnityMCPHub.{processId}", PipeDirection.In, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        _ = ReceiveAsync(_stop.Token);
     }
 
+    public event Action? Changed;
     public IReadOnlyList<ActivityEntry> Entries => _entries;
 
-    public async Task<bool> RefreshAsync(CancellationToken token)
+    private async Task ReceiveAsync(CancellationToken token)
     {
-        var file = new FileInfo(_path);
-        if (!file.Exists)
+        try
         {
-            var changed = _entries.Count > 0;
-            _entries.Clear();
-            _offset = 0;
-            _anchor = [];
-            return changed;
+            var pipe = _pipe;
+            var buffer = new byte[256 * 1024 + 1];
+            while (!token.IsCancellationRequested)
+            {
+                await pipe.WaitForConnectionAsync(token);
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(2));
+                    var count = 0;
+                    while (count < buffer.Length)
+                    {
+                        var read = await pipe.ReadAsync(buffer.AsMemory(count), timeout.Token);
+                        if (read == 0)
+                            break;
+                        count += read;
+                    }
+                    if (count == buffer.Length || token.IsCancellationRequested)
+                        continue;
+                    var entry = FormatEntry(Encoding.UTF8.GetString(buffer, 0, count));
+                    if (entry == null)
+                        continue;
+                    _entries.Insert(0, entry);
+                    if (_entries.Count > 60)
+                        _entries.RemoveAt(60);
+                    Changed?.Invoke();
+                }
+                catch (IOException) { }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                finally { if (!token.IsCancellationRequested) pipe.Disconnect(); }
+            }
         }
-        if (file.Length == _offset && file.LastWriteTimeUtc == _lastWrite)
-            return false;
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (ObjectDisposedException) when (token.IsCancellationRequested) { }
+        catch (IOException) when (token.IsCancellationRequested) { }
+    }
 
-        await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
-        var length = stream.Length;
-        var append = length > _offset && length - _offset <= MaxReadBytes && _offset > 0;
-        if (append)
-        {
-            // Coplay rotates by rewriting the same file with the most recent half.
-            stream.Position = _offset - _anchor.Length;
-            var check = new byte[_anchor.Length];
-            await stream.ReadExactlyAsync(check, token);
-            append = check.AsSpan().SequenceEqual(_anchor);
-        }
-
-        var start = append ? _offset : Math.Max(0, length - MaxReadBytes);
-        stream.Position = start;
-        var bytes = new byte[(int)(length - start)];
-        await stream.ReadExactlyAsync(bytes, token);
-        var end = Array.LastIndexOf(bytes, (byte)'\n') + 1;
-        var lines = Encoding.UTF8.GetString(bytes, 0, end).Split('\n');
-        var recent = lines.Skip(!append && start > 0 ? 1 : 0).Reverse()
-            .Select(FormatEntry).OfType<ActivityEntry>().Take(MaxEntries).ToList();
-        if (!append)
-            _entries.Clear();
-        _entries.InsertRange(0, recent);
-        if (_entries.Count > MaxEntries)
-            _entries.RemoveRange(MaxEntries, _entries.Count - MaxEntries);
-        _offset = start + end;
-        _anchor = bytes[Math.Max(0, end - 128)..end];
-        _lastWrite = file.LastWriteTimeUtc;
-        return !append || recent.Count > 0;
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _pipe.Dispose();
+        _entries.Clear();
+        Changed = null;
+        _stop.Dispose();
     }
 
     private static ActivityEntry? FormatEntry(string line)

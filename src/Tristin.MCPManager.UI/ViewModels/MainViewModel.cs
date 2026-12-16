@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
@@ -49,7 +48,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _closeToTray;
 
-    private CoplayActivityLog? _activity;
+    private readonly Dictionary<EditorInstance, CoplayActivityLog> _activityLogs = [];
 
     [ObservableProperty]
     private string _searchText = string.Empty;
@@ -65,12 +64,19 @@ public partial class MainViewModel : ObservableObject
 
     private void FilterActivity()
     {
-        if (_activity == null || _activity.Entries.Count == 0)
+        if (SelectedEditor == null || !_activityLogs.TryGetValue(SelectedEditor, out var log) || log.Entries.Count == 0)
+        {
+            VisibleEntries = [];
+            LogText = SelectedEditor == null ? "Select a Unity Editor to see its Coplay activity."
+                : _activityLogs.ContainsKey(SelectedEditor) ? "Waiting for the first tool call…" : "Connect to see live activity.";
             return;
-        VisibleEntries = _activity.Entries.Where(entry =>
+        }
+        var entries = log.Entries.Where(entry =>
             (ActivityFilter == 0 || ActivityFilter == 1 && entry.IsChange || ActivityFilter == 2 && entry.Failed)
             && (entry.Summary.Contains(SearchText, StringComparison.OrdinalIgnoreCase)
                 || entry.Details.Contains(SearchText, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (!VisibleEntries.SequenceEqual(entries))
+            VisibleEntries = entries;
         LogText = VisibleEntries.Count == 0 ? "No matching activity." : string.Empty;
     }
 
@@ -78,7 +84,6 @@ public partial class MainViewModel : ObservableObject
     private string? _startupError;
 
     private Task _monitor = Task.CompletedTask;
-    private Task _activityMonitor = Task.CompletedTask;
     private Task _restart = Task.CompletedTask;
     private DateTime _nextRestart;
     private bool _ready;
@@ -115,7 +120,6 @@ public partial class MainViewModel : ObservableObject
 
     private async Task InitializeAsync()
     {
-        _activityMonitor = WatchActivityAsync(_cts.Token);
         try
         {
             foreach (var projectPath in await _sessions.RecoverAsync(_cts.Token))
@@ -152,17 +156,42 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedEditorChanged(EditorInstance? value)
     {
-        _activity = value == null ? null : new CoplayActivityLog(value.ProjectPath);
-        VisibleEntries = [];
-        LogText = value == null
-            ? "Select a Unity Editor to see its Coplay activity."
-            : $"Reading Coplay activity for {value.ProjectName}…";
+        FilterActivity();
         ConnectCommand.NotifyCanExecuteChanged();
         DisconnectCommand.NotifyCanExecuteChanged();
     }
 
     private void RefreshCommands()
     {
+        foreach (var editor in _activityLogs.Keys.ToArray())
+        {
+            if (_shutdownStarted != 0 || !EditorInstances.Contains(editor) ||
+                editor.State is EditorState.Available or EditorState.Error)
+            {
+                _activityLogs[editor].Dispose();
+                _activityLogs.Remove(editor);
+            }
+        }
+        if (_shutdownStarted == 0)
+        {
+            foreach (var editor in EditorInstances)
+            {
+                if (_activityLogs.ContainsKey(editor) || editor.State is not
+                    (EditorState.Connecting or EditorState.WaitingForCoplay or EditorState.Connected))
+                    continue;
+                try
+                {
+                    var log = new CoplayActivityLog(editor.ProcessId);
+                    log.Changed += FilterActivity;
+                    _activityLogs.Add(editor, log);
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+                {
+                    AppendLog($"Activity unavailable: {ex.Message}");
+                }
+            }
+        }
+        FilterActivity();
         ConnectCommand.NotifyCanExecuteChanged();
         DisconnectCommand.NotifyCanExecuteChanged();
     }
@@ -259,45 +288,6 @@ public partial class MainViewModel : ObservableObject
 
     private static void AppendLog(string line) => Trace.WriteLine(line);
 
-    private async Task WatchActivityAsync(CancellationToken cancellationToken)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        try
-        {
-            while (await timer.WaitForNextTickAsync(cancellationToken))
-            {
-                if (!IsActivityOpen || SelectedEditor is not { } editor)
-                    continue;
-
-                var reader = _activity;
-                if (reader == null)
-                    continue;
-                try
-                {
-                    var changed = await reader.RefreshAsync(cancellationToken);
-                    if (_activity != reader || cancellationToken.IsCancellationRequested)
-                        continue;
-                    if (reader.Entries.Count == 0)
-                    {
-                        VisibleEntries = [];
-                        LogText = $"No activity for {editor.ProjectName}. Enable Log Record in Unity under Coplay → Advanced, then run an MCP tool.";
-                    }
-                    else if (changed || VisibleEntries.Count == 0)
-                        FilterActivity();
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    if (_activity == reader)
-                    {
-                        VisibleEntries = [];
-                        LogText = $"Could not read activity for {editor.ProjectName}. {ex.Message}";
-                    }
-                }
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-    }
-
     /// <summary>
     /// Restores injected projects and stops all Hub-owned processes and listeners.
     /// </summary>
@@ -311,7 +301,6 @@ public partial class MainViewModel : ObservableObject
         await _startup;
         await _monitor;
         await _restart;
-        await _activityMonitor;
         if (ScanEditorsCommand.ExecutionTask is { } scan)
             await scan;
         await _sessions.DrainAsync();

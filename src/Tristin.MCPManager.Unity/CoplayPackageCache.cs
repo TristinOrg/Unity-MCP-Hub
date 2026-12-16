@@ -78,13 +78,13 @@ public sealed class CoplayPackageCache : IDisposable
             if (await IsValidAsync(BundledPackagePath, cancellationToken))
             {
                 progress?.Report((35, $"Using bundled Coplay package {PackageVersion}"));
-                return BundledPackagePath;
+                return await PrepareActivityPackageAsync(BundledPackagePath, cancellationToken);
             }
 
             if (await IsValidAsync(PackagePath, cancellationToken))
             {
                 progress?.Report((35, $"Using cached Coplay package {PackageVersion}"));
-                return PackagePath;
+                return await PrepareActivityPackageAsync(PackagePath, cancellationToken);
             }
 
             progress?.Report((15, $"Downloading Coplay package {PackageVersion} once ..."));
@@ -134,11 +134,50 @@ public sealed class CoplayPackageCache : IDisposable
             }
 
             progress?.Report((35, $"Cached Coplay package {PackageVersion}"));
-            return PackagePath;
+            return await PrepareActivityPackageAsync(PackagePath, cancellationToken);
         }
         finally
         {
             _prepareLock.Release();
+        }
+    }
+
+    private async Task<string> PrepareActivityPackageAsync(string source, CancellationToken token)
+    {
+        // Keep existing installs and running editors on their original package.
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ActivityBridge.Source + IntegrationSource));
+        var destination = Path.Combine(CacheRoot, PackageName, $"{PackageVersion}-activity-{Convert.ToHexString(hash, 0, 6)}");
+        if (await IsValidAsync(destination, token) &&
+            await File.ReadAllTextAsync(Path.Combine(destination, ActivityBridge.RelativePath), token) == ActivityBridge.Source)
+            return destination;
+
+        var stage = destination + "-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(stage);
+        try
+        {
+            await Task.Run(() => CopyPackage(source, stage, token), token);
+            var recorder = Path.Combine(stage, ActivityBridge.RelativePath);
+            if (!File.Exists(recorder))
+                throw new InvalidDataException("Coplay activity recorder is missing.");
+            await File.WriteAllTextAsync(recorder, ActivityBridge.Source, token);
+            Directory.Move(stage, destination);
+            return destination;
+        }
+        finally
+        {
+            if (Directory.Exists(stage))
+                Directory.Delete(stage, true);
+        }
+    }
+
+    private static void CopyPackage(string source, string stage, CancellationToken token)
+    {
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            token.ThrowIfCancellationRequested();
+            var copy = Path.Combine(stage, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(file, copy);
         }
     }
 
