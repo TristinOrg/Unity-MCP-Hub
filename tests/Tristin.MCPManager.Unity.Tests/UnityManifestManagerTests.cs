@@ -73,6 +73,37 @@ public sealed class UnityManifestManagerTests : IDisposable
         Assert.Single(manifest["dependencies"]!.AsObject());
     }
 
+    [Fact]
+    public async Task RestorePreservesNewPackagesAndTheirLock()
+    {
+        var project = CreateProject("{\"dependencies\":{}}");
+        await UnityManifestManager.BackupAsync(project);
+        await UnityManifestManager.InjectDependenciesAsync(project, CreatePackage("coplay"));
+        var path = UnityManifestManager.GetManifestPath(project);
+        var manifest = JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        manifest["dependencies"]!["new"] = "2.0";
+        await File.WriteAllTextAsync(path, manifest.ToJsonString());
+        await File.WriteAllTextAsync(UnityManifestManager.GetLockPath(project), "new lock");
+        await UnityManifestManager.RestoreAsync(project);
+        var restored = JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        Assert.Equal("2.0", restored["dependencies"]!["new"]!.GetValue<string>());
+        Assert.Null(restored["dependencies"]![UnityManifestManager.CoplayPackageName]);
+        Assert.Equal("new lock", await File.ReadAllTextAsync(UnityManifestManager.GetLockPath(project)));
+    }
+
+    [Fact]
+    public async Task ConflictingCoplayEditRetainsBackup()
+    {
+        var project = CreateProject("{\"dependencies\":{}}");
+        await UnityManifestManager.BackupAsync(project);
+        await UnityManifestManager.InjectDependenciesAsync(project, CreatePackage("coplay"));
+        var path = UnityManifestManager.GetManifestPath(project);
+        await File.WriteAllTextAsync(path, "{\"dependencies\":{\"com.coplaydev.unity-mcp\":\"other\"}}");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => UnityManifestManager.RestoreAsync(project));
+        Assert.True(UnityManifestManager.HasBackup(project));
+        Assert.Contains("other", await File.ReadAllTextAsync(path));
+    }
+
     private string CreateProject(string manifest, string? lockContent = null)
     {
         var projectPath = Path.Combine(_root, $"project-{Guid.NewGuid():N}");

@@ -56,7 +56,6 @@ public static class UnityManifestManager
             return;
 
         Directory.CreateDirectory(backupDir);
-        await CopyAsync(manifestPath, backupPath, ct);
 
         var lockPath       = GetLockPath(projectPath);
         var backupLockPath = Path.Combine(backupDir, LockFileName);
@@ -68,6 +67,8 @@ public static class UnityManifestManager
 
         var gitignorePath = Path.Combine(backupDir, ".gitignore");
         await File.WriteAllTextAsync(gitignorePath, "*\n", new System.Text.UTF8Encoding(false), ct);
+        // Publish the recovery marker only after the lock snapshot is complete.
+        await CopyAtomicallyAsync(manifestPath, backupPath, ct);
     }
 
     /// <summary>
@@ -90,6 +91,8 @@ public static class UnityManifestManager
         doc["dependencies"]    = deps;
 
         var newContent = JsonSerializer.Serialize(doc, JsonOptions);
+        if (HasBackup(projectPath))
+            await WriteAtomicallyAsync(Path.Combine(GetBackupDir(projectPath), "injected.json"), newContent, ct);
         await WriteAtomicallyAsync(manifestPath, newContent, ct);
     }
 
@@ -105,6 +108,33 @@ public static class UnityManifestManager
         if (!File.Exists(backupPath))
             return false;
 
+        var snapshot = Path.Combine(backupDir, "injected.json");
+        if (File.Exists(snapshot))
+        {
+            var original = JsonNode.Parse(await File.ReadAllTextAsync(backupPath, ct))!.AsObject();
+            var injected = JsonNode.Parse(await File.ReadAllTextAsync(snapshot, ct))!.AsObject();
+            var current = JsonNode.Parse(await File.ReadAllTextAsync(manifestPath, ct))!.AsObject();
+            if (!JsonNode.DeepEquals(current, injected) && !JsonNode.DeepEquals(current, original))
+            {
+                var dependencies = current["dependencies"] as JsonObject;
+                var live = dependencies?[CoplayPackageName];
+                var previous = original["dependencies"]?[CoplayPackageName];
+                if (!JsonNode.DeepEquals(live, previous))
+                {
+                    if (!JsonNode.DeepEquals(live, injected["dependencies"]?[CoplayPackageName]))
+                        throw new InvalidOperationException("Coplay dependency changed externally. Resolve the conflict before retrying Disconnect. Backup retained.");
+
+                    if (previous == null)
+                        dependencies!.Remove(CoplayPackageName);
+                    else
+                        dependencies![CoplayPackageName] = previous.DeepClone();
+                    await WriteAtomicallyAsync(manifestPath, current.ToJsonString(JsonOptions), ct);
+                }
+                // Unity must resolve the lock against the user's updated dependencies.
+                Directory.Delete(backupDir, recursive: true);
+                return true;
+            }
+        }
         await CopyAtomicallyAsync(backupPath, manifestPath, ct);
 
         var lockPath       = GetLockPath(projectPath);
