@@ -53,6 +53,9 @@ if ($LASTEXITCODE -ne 0)
     throw "dotnet publish failed with exit code $LASTEXITCODE."
 }
 
+# Native dependency symbols are copied even when managed debug output is disabled.
+Get-ChildItem -LiteralPath $publishRoot -File -Filter "*.pdb" | Remove-Item
+
 $bundledPackage = Join-Path $publishRoot "packages\com.coplaydev.unity-mcp\$coplayVersion"
 New-Item -ItemType Directory -Path (Split-Path -Parent $bundledPackage) -Force | Out-Null
 Copy-Item -LiteralPath $coplayPackage -Destination $bundledPackage -Recurse
