@@ -9,6 +9,13 @@ namespace Tristin.MCPManager.Core.Models;
 public class EditorInstance : INotifyPropertyChanged
 {
     private EditorState _state;
+    private string? _progress;
+
+    public string? Progress
+    {
+        get => _progress;
+        set => SetField(ref _progress, value);
+    }
     private string?     _errorMessage;
 
     /// <summary>

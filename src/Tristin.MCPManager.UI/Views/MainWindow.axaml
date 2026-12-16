@@ -13,8 +13,10 @@
         <Border Width="380" Padding="14">
             <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                    <TextBlock Text="Unity Editors" FontSize="18" FontWeight="SemiBold"
-                               VerticalAlignment="Center"/>
+                    <StackPanel>
+                        <TextBlock Text="Unity Editors" FontSize="17" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding ServiceStatus}" FontSize="11" Opacity="0.75"/>
+                    </StackPanel>
                     <Button Grid.Column="1" Content="Refresh" Command="{Binding ScanEditorsCommand}"
                             ToolTip.Tip="Scan running Unity Editors"/>
                     <ToggleButton Grid.Column="2" Content="Activity"
@@ -70,9 +72,9 @@
 
                 <ScrollViewer Grid.Row="2" MaxHeight="64" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Spacing="6">
-                        <StackPanel IsVisible="{Binding IsConnecting}" Spacing="6">
+                        <StackPanel IsVisible="{Binding SelectedEditor.Progress, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Spacing="6">
                             <ProgressBar IsIndeterminate="True"/>
-                            <TextBlock Text="{Binding ConnectionStatus}" TextWrapping="Wrap" FontSize="12"/>
+                            <TextBlock Text="{Binding SelectedEditor.Progress}" TextWrapping="Wrap" FontSize="12"/>
                         </StackPanel>
 
                         <TextBlock IsVisible="{Binding StartupError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
