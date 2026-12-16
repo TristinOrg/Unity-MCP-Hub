@@ -12,7 +12,7 @@
 
     <Grid ColumnDefinitions="Auto,Auto">
         <Border Width="380" Padding="14">
-            <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
+            <Grid RowDefinitions="Auto,*,Auto,Auto,Auto" RowSpacing="8">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                     <StackPanel>
                         <TextBlock Text="Unity Editors" FontSize="17" FontWeight="SemiBold"/>
@@ -64,6 +64,8 @@
                     </Grid>
                 </Border>
 
+                <CheckBox Grid.Row="4" Content="Close to system tray" FontSize="12"
+                          IsChecked="{Binding CloseToTray}" ToolTip.Tip="Use Exit in the tray menu to disconnect and quit."/>
                 <Grid Grid.Row="3" ColumnDefinitions="*,*" ColumnSpacing="8">
                     <Button Content="Connect" Command="{Binding ConnectCommand}" Classes="accent"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,8"/>
@@ -103,7 +105,7 @@
                 </Grid>
 
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                    <TextBox Text="{Binding SearchText}" Watermark="Search activity" AutomationProperties.Name="Search activity"/>
+                    <TextBox Text="{Binding SearchText}" PlaceholderText="Search activity" AutomationProperties.Name="Search activity"/>
                     <ComboBox Grid.Column="1" SelectedIndex="{Binding ActivityFilter}" AutomationProperties.Name="Activity filter">
                         <ComboBoxItem Content="All"/>
                         <ComboBoxItem Content="Changes"/>

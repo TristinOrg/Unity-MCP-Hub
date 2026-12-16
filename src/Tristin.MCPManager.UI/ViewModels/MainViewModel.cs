@@ -46,6 +46,9 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _isActivityOpen;
 
+    [ObservableProperty]
+    private bool _closeToTray;
+
     private CoplayActivityLog? _activity;
 
     [ObservableProperty]

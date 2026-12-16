@@ -28,16 +28,55 @@ public partial class App : Application
                 DataContext = vm,
             };
             desktop.MainWindow.Opened += OnWindowOpened;
+            var window = desktop.MainWindow;
+            var show = new NativeMenuItem("Show Hub");
+            var exit = new NativeMenuItem("Exit");
+            var tray = new TrayIcon
+            {
+                Icon = window.Icon,
+                ToolTipText = "Unity MCP Hub",
+                Menu = new NativeMenu { Items = { show, exit } },
+                IsVisible = true
+            };
+            void ShowHub(object? sender, EventArgs args)
+            {
+                window.Show();
+                window.WindowState = WindowState.Normal;
+                window.Activate();
+            }
+
+            tray.Clicked += ShowHub;
+            show.Click += ShowHub;
+            exit.Click += (_, _) => desktop.TryShutdown();
+            var exiting = false;
+            var restored = false;
+            window.Closing += (_, args) =>
+            {
+                if (restored)
+                    return;
+                args.Cancel = true;
+                if (exiting)
+                    return;
+                if (vm.CloseToTray && args.CloseReason == WindowCloseReason.WindowClosing)
+                    window.Hide();
+                else
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => desktop.TryShutdown());
+            };
             desktop.ShutdownRequested += OnShutdownRequested;
 
             async void OnShutdownRequested(object? sender, ShutdownRequestedEventArgs args)
             {
                 args.Cancel = true;
+                if (exiting)
+                    return;
+                exiting = true;
+                window.IsEnabled = false;
                 try { await vm.ShutdownAsync(); }
                 finally
                 {
                     desktop.ShutdownRequested -= OnShutdownRequested;
-                    args.Cancel = false;
+                    restored = true;
+                    tray.Dispose();
                     desktop.Shutdown();
                 }
             }
