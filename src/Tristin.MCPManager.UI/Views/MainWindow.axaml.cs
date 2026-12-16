@@ -26,7 +26,8 @@ public partial class MainWindow : Window
         {
             EditorState.Connected => ConnectedBrush,
             EditorState.Error => ErrorBrush,
-            EditorState.Connecting or EditorState.WaitingForCoplay or EditorState.Disconnecting => WorkingBrush,
+            EditorState.WaitingForCoplay => Brushes.SandyBrown,
+            EditorState.Connecting or EditorState.Disconnecting => WorkingBrush,
             _ => AvailableBrush
         });
 

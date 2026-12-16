@@ -40,6 +40,8 @@ public sealed class CoplayMcpServer : IAsyncDisposable
         if (IsRunning)
             throw new InvalidOperationException("Coplay MCP server is running but its health endpoint is unavailable.");
 
+        _process?.Dispose();
+        _process = null;
         var bundledPython = Path.Combine(_applicationRoot, "runtime", "coplay", "python", "python.exe");
         var useBundledRuntime = File.Exists(bundledPython);
         ProcessStartInfo startInfo = new()

@@ -76,6 +76,10 @@ public partial class MainViewModel : ObservableObject
 
     private readonly Dictionary<string, Task> _operations = new(StringComparer.OrdinalIgnoreCase);
     private Task _monitor = Task.CompletedTask;
+    private Task _activityMonitor = Task.CompletedTask;
+    private Task _restart = Task.CompletedTask;
+    private DateTime _nextRestart;
+    private bool _ready;
     private Task _startup = Task.CompletedTask;
 
     [ObservableProperty]
@@ -97,7 +101,7 @@ public partial class MainViewModel : ObservableObject
         _coplayClient = new CoplayMcpClient(CoplayEndpoint);
         _mcpProxy     = new HttpMcpReverseProxy();
 
-        ScanEditorsCommand = new AsyncRelayCommand(ScanEditorsAsync, () => !IsScanning);
+        ScanEditorsCommand = new AsyncRelayCommand(ScanEditorsAsync, () => !IsScanning && _shutdownStarted == 0);
         ConnectCommand = new AsyncRelayCommand(() => ChangeConnectionAsync(true), CanConnect,
             AsyncRelayCommandOptions.AllowConcurrentExecutions);
         DisconnectCommand = new AsyncRelayCommand(() => ChangeConnectionAsync(false), CanDisconnect,
@@ -108,7 +112,7 @@ public partial class MainViewModel : ObservableObject
 
     private async Task InitializeAsync()
     {
-        _ = WatchActivityAsync(_cts.Token);
+        _activityMonitor = WatchActivityAsync(_cts.Token);
         try
         {
             foreach (var projectPath in await _connector.RecoverPendingAsync(_cts.Token))
@@ -116,6 +120,7 @@ public partial class MainViewModel : ObservableObject
 
             AppendLog("[Info] Starting official Coplay MCP server ...");
             await _coplayServer.StartAsync(_cts.Token);
+            _cts.Token.ThrowIfCancellationRequested();
             await _mcpProxy.StartAsync(HubEndpoint, CoplayEndpoint, _cts.Token);
             AppendLog($"[Info] Unity MCP Hub ready at {McpEndpoint}");
         }
@@ -162,7 +167,7 @@ public partial class MainViewModel : ObservableObject
     partial void OnIsScanningChanged(bool value) => ScanEditorsCommand.NotifyCanExecuteChanged();
 
     private bool CanConnect()
-        => _shutdownStarted == 0 && StartupError == null
+        => _shutdownStarted == 0 && _ready
            && SelectedEditor is { } editor
            && !_operations.ContainsKey(editor.ProjectPath)
            && (editor.State == EditorState.Available
@@ -176,7 +181,7 @@ public partial class MainViewModel : ObservableObject
 
     private async Task ScanEditorsAsync()
     {
-        if (IsScanning)
+        if (IsScanning || _shutdownStarted != 0)
             return;
 
         try
@@ -255,11 +260,15 @@ public partial class MainViewModel : ObservableObject
         try
         {
             connected = await _coplayClient.ListInstancesAsync(_cts.Token);
+            _ready = StartupError == null;
             ServiceStatus = StartupError == null ? "Hub online · Coplay online" : "Hub unavailable";
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
+            _ready = false;
             ServiceStatus = "Coplay unavailable · retrying";
+            if (!_cts.IsCancellationRequested && StartupError == null && _restart.IsCompleted && DateTime.UtcNow >= _nextRestart)
+                _restart = RestartServerAsync(_cts.Token);
             connected = [];
         }
 
@@ -277,6 +286,20 @@ public partial class MainViewModel : ObservableObject
                 : EditorState.WaitingForCoplay;
         }
         RefreshCommands();
+    }
+
+    private async Task RestartServerAsync(CancellationToken token)
+    {
+        try
+        {
+            await _coplayServer.StartAsync(token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            AppendLog($"[Recovery] {ex.Message}");
+        }
+        finally { _nextRestart = DateTime.UtcNow.AddSeconds(15); }
     }
 
     private static void AppendLog(string line) => Trace.WriteLine(line);
@@ -332,6 +355,10 @@ public partial class MainViewModel : ObservableObject
         RefreshCommands();
         await _startup;
         await _monitor;
+        await _restart;
+        await _activityMonitor;
+        if (ScanEditorsCommand.ExecutionTask is { } scan)
+            await scan;
         await Task.WhenAll(_operations.Values.ToArray());
         foreach (var editor in EditorInstances.Where(editor => UnityManifestManager.HasBackup(editor.ProjectPath)))
         {
