@@ -104,6 +104,27 @@ public sealed class UnityManifestManagerTests : IDisposable
         Assert.Contains("other", await File.ReadAllTextAsync(path));
     }
 
+    [Fact]
+    public async Task RecoveryContinuesAfterAProjectConflict()
+    {
+        var broken = CreateProject("{\"dependencies\":{}}");
+        var healthy = CreateProject("{\"dependencies\":{}}");
+        var store = new InjectionRecoveryStore(Path.Combine(_root, "pending.json"));
+        using var cache = new CoplayPackageCache(_root);
+        var sessions = new EditorSessions(new UnityPackageConnector(cache, store));
+        foreach (var path in new[] { broken, healthy })
+        {
+            await UnityManifestManager.BackupAsync(path);
+            await store.RegisterAsync(path);
+            await UnityManifestManager.InjectDependenciesAsync(path, CreatePackage("coplay"));
+        }
+        await File.WriteAllTextAsync(UnityManifestManager.GetManifestPath(broken), "{");
+        Assert.Equal(healthy, Assert.Single(await sessions.RecoverAsync()));
+        Assert.Equal(broken, Assert.Single(await store.ListAsync()));
+        Assert.True(UnityManifestManager.HasBackup(broken));
+        Assert.False(UnityManifestManager.HasBackup(healthy));
+    }
+
     private string CreateProject(string manifest, string? lockContent = null)
     {
         var projectPath = Path.Combine(_root, $"project-{Guid.NewGuid():N}");

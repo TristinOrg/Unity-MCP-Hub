@@ -80,21 +80,29 @@ public sealed class UnityPackageConnector
     /// <summary>
     /// Restores projects left mutated by an unclean Hub shutdown.
     /// </summary>
-    public async Task<IReadOnlyList<string>> RecoverPendingAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> RecoverPendingAsync(
+        CancellationToken ct = default, Action<string, string>? onConflict = null)
     {
         List<string> restored = [];
         foreach (var projectPath in await _recoveryStore.ListAsync(ct))
         {
-            if (!UnityManifestManager.HasBackup(projectPath))
+            try
             {
-                await _recoveryStore.CompleteAsync(projectPath, ct);
-                continue;
-            }
+                if (!UnityManifestManager.HasBackup(projectPath))
+                {
+                    await _recoveryStore.CompleteAsync(projectPath, ct);
+                    continue;
+                }
 
-            if (await UnityManifestManager.RestoreAsync(projectPath, ct))
+                if (await UnityManifestManager.RestoreAsync(projectPath, ct))
+                {
+                    await _recoveryStore.CompleteAsync(projectPath, ct);
+                    restored.Add(projectPath);
+                }
+            }
+            catch (Exception ex) when (onConflict != null && ex is not OperationCanceledException)
             {
-                await _recoveryStore.CompleteAsync(projectPath, ct);
-                restored.Add(projectPath);
+                onConflict(projectPath, ex.Message);
             }
         }
         return restored;

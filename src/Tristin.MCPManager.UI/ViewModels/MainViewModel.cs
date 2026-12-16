@@ -24,7 +24,7 @@ public partial class MainViewModel : ObservableObject
     private static readonly Uri HubEndpoint    = new("http://127.0.0.1:9000/");
 
     private readonly UnityProcessDetector  _detector;
-    private readonly UnityPackageConnector _connector;
+    private readonly EditorSessions _sessions;
     private readonly CoplayPackageCache    _packageCache;
     private readonly CoplayMcpServer       _coplayServer;
     private readonly CoplayMcpClient       _coplayClient;
@@ -77,7 +77,6 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string? _startupError;
 
-    private readonly Dictionary<string, Task> _operations = new(StringComparer.OrdinalIgnoreCase);
     private Task _monitor = Task.CompletedTask;
     private Task _activityMonitor = Task.CompletedTask;
     private Task _restart = Task.CompletedTask;
@@ -99,15 +98,16 @@ public partial class MainViewModel : ObservableObject
     {
         _detector     = new UnityProcessDetector();
         _packageCache = new CoplayPackageCache();
-        _connector    = new UnityPackageConnector(_packageCache, new InjectionRecoveryStore());
+        _sessions = new EditorSessions(new UnityPackageConnector(_packageCache, new InjectionRecoveryStore()));
+        _sessions.Changed += RefreshCommands;
         _coplayServer = new CoplayMcpServer(CoplayEndpoint, line => AppendLog($"[Coplay] {line}"));
         _coplayClient = new CoplayMcpClient(CoplayEndpoint);
         _mcpProxy     = new HttpMcpReverseProxy();
 
         ScanEditorsCommand = new AsyncRelayCommand(ScanEditorsAsync, () => !IsScanning && _shutdownStarted == 0);
-        ConnectCommand = new AsyncRelayCommand(() => ChangeConnectionAsync(true), CanConnect,
+        ConnectCommand = new AsyncRelayCommand(() => _sessions.ChangeAsync(SelectedEditor!, true, _cts.Token), CanConnect,
             AsyncRelayCommandOptions.AllowConcurrentExecutions);
-        DisconnectCommand = new AsyncRelayCommand(() => ChangeConnectionAsync(false), CanDisconnect,
+        DisconnectCommand = new AsyncRelayCommand(() => _sessions.ChangeAsync(SelectedEditor!, false, _cts.Token), CanDisconnect,
             AsyncRelayCommandOptions.AllowConcurrentExecutions);
     }
 
@@ -118,7 +118,7 @@ public partial class MainViewModel : ObservableObject
         _activityMonitor = WatchActivityAsync(_cts.Token);
         try
         {
-            foreach (var projectPath in await _connector.RecoverPendingAsync(_cts.Token))
+            foreach (var projectPath in await _sessions.RecoverAsync(_cts.Token))
                 AppendLog($"[Recovery] Restored package state after an unclean shutdown: {projectPath}");
 
             AppendLog("[Info] Starting official Coplay MCP server ...");
@@ -172,14 +172,14 @@ public partial class MainViewModel : ObservableObject
     private bool CanConnect()
         => _shutdownStarted == 0 && _ready
            && SelectedEditor is { } editor
-           && !_operations.ContainsKey(editor.ProjectPath)
+           && !_sessions.IsBusy(editor)
            && (editor.State == EditorState.Available
                || editor.State == EditorState.Error && !UnityManifestManager.HasBackup(editor.ProjectPath));
 
     private bool CanDisconnect()
         => _shutdownStarted == 0
            && SelectedEditor is { State: EditorState.Connected or EditorState.WaitingForCoplay or EditorState.Error } editor
-           && !_operations.ContainsKey(editor.ProjectPath)
+           && !_sessions.IsBusy(editor)
            && UnityManifestManager.HasBackup(editor.ProjectPath);
 
     private async Task ScanEditorsAsync()
@@ -196,7 +196,7 @@ public partial class MainViewModel : ObservableObject
             var selected = SelectedEditor;
             foreach (var previous in EditorInstances.ToArray())
             {
-                if (!_operations.ContainsKey(previous.ProjectPath) &&
+                if (!_sessions.IsBusy(previous) &&
                     !detected.Any(item => item.ProcessId == previous.ProcessId && item.ProjectPath == previous.ProjectPath))
                     EditorInstances.Remove(previous);
             }
@@ -221,42 +221,6 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task ChangeConnectionAsync(bool connect)
-    {
-        if (SelectedEditor is not { } target || _operations.ContainsKey(target.ProjectPath))
-            return;
-
-        target.State = connect ? EditorState.Connecting : EditorState.Disconnecting;
-        target.ErrorMessage = null;
-        var progress = new Progress<(int percent, string message)>(update =>
-        {
-            if (target.State == EditorState.Connecting)
-                target.Progress = update.message;
-        });
-        var operation = connect
-            ? _connector.ConnectAsync(target, progress, _cts.Token)
-            : _connector.DisconnectAsync(target, _cts.Token);
-        _operations.Add(target.ProjectPath, operation);
-        RefreshCommands();
-        try
-        {
-            if (!await operation)
-            {
-                target.State = EditorState.Error;
-                return;
-            }
-            target.State = connect ? EditorState.WaitingForCoplay : EditorState.Available;
-            if (!connect)
-                UnityWindowActivator.ActivateUnityWindow(target.ProcessId);
-        }
-        finally
-        {
-            _operations.Remove(target.ProjectPath);
-            target.Progress = null;
-            RefreshCommands();
-        }
-    }
-
     private async Task UpdateConnectionStatesAsync()
     {
         IReadOnlyList<CoplayUnityInstance> connected;
@@ -275,19 +239,7 @@ public partial class MainViewModel : ObservableObject
             connected = [];
         }
 
-        foreach (var editor in EditorInstances)
-        {
-            if (_operations.ContainsKey(editor.ProjectPath) || editor.State == EditorState.Error)
-                continue;
-            if (!UnityManifestManager.HasBackup(editor.ProjectPath))
-            {
-                editor.State = EditorState.Available;
-                continue;
-            }
-            editor.State = connected.Any(instance => instance.Matches(editor, EditorInstances))
-                ? EditorState.Connected
-                : EditorState.WaitingForCoplay;
-        }
+        _sessions.Update(EditorInstances, connected);
         RefreshCommands();
     }
 
@@ -362,12 +314,12 @@ public partial class MainViewModel : ObservableObject
         await _activityMonitor;
         if (ScanEditorsCommand.ExecutionTask is { } scan)
             await scan;
-        await Task.WhenAll(_operations.Values.ToArray());
+        await _sessions.DrainAsync();
         foreach (var editor in EditorInstances.Where(editor => UnityManifestManager.HasBackup(editor.ProjectPath)))
         {
             try
             {
-                await _connector.DisconnectAsync(editor);
+                await _sessions.DisconnectAsync(editor);
                 UnityWindowActivator.ActivateUnityWindow(editor.ProcessId);
             }
             catch (Exception ex)
@@ -376,7 +328,7 @@ public partial class MainViewModel : ObservableObject
             }
         }
 
-        try { await _connector.RecoverPendingAsync(); }
+        try { await _sessions.RecoverAsync(); }
         catch (Exception ex) { AppendLog($"[Recovery] {ex.Message}"); }
         _coplayClient.Dispose();
         _packageCache.Dispose();
