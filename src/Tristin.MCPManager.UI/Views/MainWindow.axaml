@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Tristin.MCPManager.UI.ViewModels"
+        xmlns:unity="clr-namespace:Tristin.MCPManager.Unity;assembly=Tristin.MCPManager.Unity"
         xmlns:models="using:Tristin.MCPManager.Core.Models"
         xmlns:views="using:Tristin.MCPManager.UI.Views"
         x:Class="Tristin.MCPManager.UI.Views.MainWindow"
@@ -101,14 +102,32 @@
                             ToolTip.Tip="Copy the MCP endpoint to the clipboard"/>
                 </Grid>
 
-                <TextBlock Text="Unity · Coplay activity" FontWeight="SemiBold" FontSize="12"/>
-                <Border Grid.Row="1" Background="#15151b" CornerRadius="6" Padding="8">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled">
-                        <SelectableTextBlock Text="{Binding LogText}" FontFamily="Consolas"
-                                             FontSize="12" TextWrapping="Wrap"/>
-                    </ScrollViewer>
-                </Border>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBox Text="{Binding SearchText}" Watermark="Search activity" AutomationProperties.Name="Search activity"/>
+                    <ComboBox Grid.Column="1" SelectedIndex="{Binding ActivityFilter}" AutomationProperties.Name="Activity filter">
+                        <ComboBoxItem Content="All"/>
+                        <ComboBoxItem Content="Changes"/>
+                        <ComboBoxItem Content="Errors"/>
+                    </ComboBox>
+                </Grid>
+                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="{Binding LogText}" TextWrapping="Wrap" FontSize="12"
+                                   IsVisible="{Binding LogText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                        <ItemsControl ItemsSource="{Binding VisibleEntries}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="unity:ActivityEntry">
+                                    <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,0,6">
+                                        <Expander.Header>
+                                            <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" MaxWidth="240" FontSize="12"/>
+                                        </Expander.Header>
+                                        <SelectableTextBlock Text="{Binding Details}" TextWrapping="Wrap" FontSize="12"/>
+                                    </Expander>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
         </Border>
     </Grid>

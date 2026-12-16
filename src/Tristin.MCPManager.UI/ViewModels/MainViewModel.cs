@@ -46,6 +46,31 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _isActivityOpen;
 
+    private CoplayActivityLog? _activity;
+
+    [ObservableProperty]
+    private string _searchText = string.Empty;
+
+    [ObservableProperty]
+    private int _activityFilter;
+
+    [ObservableProperty]
+    private IReadOnlyList<ActivityEntry> _visibleEntries = [];
+
+    partial void OnSearchTextChanged(string value) => FilterActivity();
+    partial void OnActivityFilterChanged(int value) => FilterActivity();
+
+    private void FilterActivity()
+    {
+        if (_activity == null || _activity.Entries.Count == 0)
+            return;
+        VisibleEntries = _activity.Entries.Where(entry =>
+            (ActivityFilter == 0 || ActivityFilter == 1 && entry.IsChange || ActivityFilter == 2 && entry.Failed)
+            && (entry.Summary.Contains(SearchText, StringComparison.OrdinalIgnoreCase)
+                || entry.Details.Contains(SearchText, StringComparison.OrdinalIgnoreCase))).ToArray();
+        LogText = VisibleEntries.Count == 0 ? "No matching activity." : string.Empty;
+    }
+
     [ObservableProperty]
     private string? _startupError;
 
@@ -119,6 +144,8 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedEditorChanged(EditorInstance? value)
     {
+        _activity = value == null ? null : new CoplayActivityLog(value.ProjectPath);
+        VisibleEntries = [];
         LogText = value == null
             ? "Select a Unity Editor to see its Coplay activity."
             : $"Reading Coplay activity for {value.ProjectName}…";
@@ -264,20 +291,30 @@ public partial class MainViewModel : ObservableObject
                 if (!IsActivityOpen || SelectedEditor is not { } editor)
                     continue;
 
-                string activity;
+                var reader = _activity;
+                if (reader == null)
+                    continue;
                 try
                 {
-                    activity = await CoplayActivityLog.ReadRecentAsync(editor.ProjectPath, cancellationToken);
-                    if (string.IsNullOrEmpty(activity))
-                        activity = $"No Coplay activity recorded for {editor.ProjectName}. Enable Log Record in Coplay’s Advanced settings in Unity, then run an MCP tool.";
+                    var changed = await reader.RefreshAsync(cancellationToken);
+                    if (_activity != reader || cancellationToken.IsCancellationRequested)
+                        continue;
+                    if (reader.Entries.Count == 0)
+                    {
+                        VisibleEntries = [];
+                        LogText = $"No activity for {editor.ProjectName}. Enable Log Record in Unity under Coplay → Advanced, then run an MCP tool.";
+                    }
+                    else if (changed || VisibleEntries.Count == 0)
+                        FilterActivity();
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    activity = $"Could not read the Coplay activity for {editor.ProjectName}. {ex.Message}";
+                    if (_activity == reader)
+                    {
+                        VisibleEntries = [];
+                        LogText = $"Could not read activity for {editor.ProjectName}. {ex.Message}";
+                    }
                 }
-
-                if (ReferenceEquals(editor, SelectedEditor) && !cancellationToken.IsCancellationRequested)
-                    LogText = activity;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
