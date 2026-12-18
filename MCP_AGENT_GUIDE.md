@@ -2,12 +2,27 @@
 
 This document explains how any AI agent or automation client can control one or more Unity Editors through Unity MCP Hub.
 
+## Connect from a local terminal
+
+From the extracted Windows folder, run the following commands in PowerShell. The first request starts the Hub in the system tray. Later commands reuse the same Hub and editor sessions.
+
+```powershell
+.\unity-hub.cmd list
+.\unity-hub.cmd connect "MyProject"
+.\unity-hub.cmd status "MyProject"
+.\unity-hub.cmd disconnect "MyProject"
+```
+
+Use the exact project name, absolute project directory, or Unity process ID from `list`. If names repeat, use a path or PID. Use `connect --all` or `disconnect --all` only when the user intends to target every open editor. Connecting temporarily adds the Coplay package. Disconnecting restores the package state.
+
+Commands return JSON with `ok`, `data`, and `error`. Exit code 2 means invalid syntax and 1 means a request failed. A connection can still be pending after 30 seconds. Poll `status` until the state is `Connected` before using Unity tools. After a batch error, run `list` to check each project. Use **Show Hub** or **Exit** from the tray menu.
+
 ## Endpoint and lifecycle
 
 - Public MCP endpoint: `http://127.0.0.1:9000/mcp`
 - Transport: MCP Streamable HTTP using JSON-RPC 2.0
 - Authentication: none; the endpoint is intentionally bound to the local machine
-- Requirement: start Unity MCP Hub and connect each target Unity Editor before invoking Unity tools
+- Requirement: use the CLI or desktop Hub to connect each target Unity Editor before invoking Unity tools
 
 Do not configure the upstream Coplay endpoint at `127.0.0.1:8080`. Clients should use the stable Hub endpoint at port `9000`.
 

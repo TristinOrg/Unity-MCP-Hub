@@ -198,18 +198,94 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnIsScanningChanged(bool value) => ScanEditorsCommand.NotifyCanExecuteChanged();
 
-    private bool CanConnect()
+    private bool CanConnect() => SelectedEditor is { } editor && CanConnectEditor(editor);
+
+    private bool CanConnectEditor(EditorInstance editor)
         => _shutdownStarted == 0 && _ready
-           && SelectedEditor is { } editor
            && !_sessions.IsBusy(editor)
            && (editor.State == EditorState.Available
                || editor.State == EditorState.Error && !UnityManifestManager.HasBackup(editor.ProjectPath));
 
-    private bool CanDisconnect()
+    private bool CanDisconnect() => SelectedEditor is { } editor && CanDisconnectEditor(editor);
+
+    private bool CanDisconnectEditor(EditorInstance editor)
         => _shutdownStarted == 0
-           && SelectedEditor is { State: EditorState.Connected or EditorState.WaitingForCoplay or EditorState.Error } editor
+           && editor is { State: EditorState.Connected or EditorState.WaitingForCoplay or EditorState.Error }
            && !_sessions.IsBusy(editor)
            && UnityManifestManager.HasBackup(editor.ProjectPath);
+
+    public async Task<object> ControlAsync(string command, string? target)
+    {
+        if (_shutdownStarted != 0)
+            throw new InvalidOperationException("Hub is shutting down.");
+        await _startup;
+        while (IsScanning)
+            await Task.Delay(50, _cts.Token);
+        await ScanEditorsAsync();
+        _cts.Token.ThrowIfCancellationRequested();
+
+        if (command == "list")
+            return new { service = ServiceStatus, error = StartupError, endpoint = McpEndpoint, editors = EditorInstances.Select(Describe).ToArray() };
+
+        if (target == "--all" && command is "connect" or "disconnect")
+        {
+            var editors = EditorInstances.ToArray();
+            if (editors.Length == 0)
+                throw new InvalidOperationException("No open Unity Editors.");
+            var operations = editors.Select(editor => ControlEditorAsync(command, editor)).ToArray();
+            return await Task.WhenAll(operations);
+        }
+
+        var matches = EditorInstances.Where(editor =>
+            string.Equals(target, editor.ProjectPath, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(target, editor.ProjectName, StringComparison.OrdinalIgnoreCase) ||
+            target == editor.ProcessId.ToString()).ToArray();
+        if (matches.Length != 1)
+            throw new InvalidOperationException(matches.Length == 0
+                ? "No matching Unity Editor. Run list to find an open project."
+                : "Ambiguous target. Use the full project path or PID.");
+
+        return await ControlEditorAsync(command, matches[0]);
+    }
+
+    private async Task<object> ControlEditorAsync(string command, EditorInstance editor)
+    {
+        if (command == "status")
+            return Describe(editor);
+        if (command is not ("connect" or "disconnect"))
+            throw new ArgumentException("Unknown command.");
+
+        var connect = command == "connect";
+        if (_sessions.IsBusy(editor))
+            throw new InvalidOperationException("Operation in progress. Check status.");
+        if (connect && editor.State == EditorState.Connected ||
+            !connect && editor.State == EditorState.Available)
+            return Describe(editor);
+        if (connect && editor.State != EditorState.WaitingForCoplay && !CanConnectEditor(editor))
+            throw new InvalidOperationException(StartupError ?? editor.ErrorMessage ?? ServiceStatus);
+        if (!connect && !CanDisconnectEditor(editor))
+            throw new InvalidOperationException(editor.ErrorMessage ?? "No Hub-managed package to restore.");
+
+        if (!connect || editor.State != EditorState.WaitingForCoplay)
+            await _sessions.ChangeAsync(editor, connect, _cts.Token);
+
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (connect && editor.State == EditorState.WaitingForCoplay && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(250, _cts.Token);
+            if (!EditorInstances.Contains(editor))
+                throw new InvalidOperationException("Unity Editor closed while connecting.");
+        }
+        if (editor.State == EditorState.Error)
+            throw new InvalidOperationException($"{editor.ProjectName}: {editor.ErrorMessage ?? "Operation failed."}");
+        return Describe(editor);
+    }
+
+    private static object Describe(EditorInstance editor) => new
+    {
+        pid = editor.ProcessId, project = editor.ProjectName, path = editor.ProjectPath,
+        version = editor.Version, state = editor.State.ToString(), error = editor.ErrorMessage
+    };
 
     private async Task ScanEditorsAsync()
     {

@@ -4,12 +4,12 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.2</Version>
+    <Version>0.1.3</Version>
     <AssemblyName>UnityMCPHub</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>
-    <Folder Include="Models\" />
+    <None Update="unity-hub.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
 

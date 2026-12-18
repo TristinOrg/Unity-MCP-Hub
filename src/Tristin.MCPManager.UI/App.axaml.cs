@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -23,12 +24,13 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var vm = new MainViewModel();
+            var control = new CancellationTokenSource();
             desktop.MainWindow = new MainWindow
             {
                 DataContext = vm,
             };
-            desktop.MainWindow.Opened += OnWindowOpened;
             var window = desktop.MainWindow;
+            window.Opened += OnWindowOpened;
             var show = new NativeMenuItem("Show Hub");
             var exit = new NativeMenuItem("Exit");
             var tray = new TrayIcon
@@ -71,11 +73,13 @@ public partial class App : Application
                     return;
                 exiting = true;
                 window.IsEnabled = false;
+                control.Cancel();
                 try { await vm.ShutdownAsync(); }
                 finally
                 {
                     desktop.ShutdownRequested -= OnShutdownRequested;
                     restored = true;
+                    control.Dispose();
                     tray.Dispose();
                     desktop.Shutdown();
                 }
@@ -85,7 +89,18 @@ public partial class App : Application
             {
                 if (desktop.MainWindow is Window w)
                     w.Opened -= OnWindowOpened;
-                try { await vm.StartAsync(); }
+                if (desktop.Args is ["--background"])
+                {
+                    vm.CloseToTray = true;
+                    window.Hide();
+                }
+                try
+                {
+                    var startup = vm.StartAsync();
+                    var listener = HubControl.ListenAsync(vm, control.Token);
+                    await startup;
+                    await listener;
+                }
                 catch (Exception ex)
                 {
                     Console.Error.WriteLine("[App] Start failed: " + ex);
