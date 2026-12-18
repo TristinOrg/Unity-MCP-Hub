@@ -1,5 +1,5 @@
 param(
-    [string] $PackageRoot = "$PSScriptRoot\..\artifacts\.offline-staging\UnityMCPHub-0.1.3-win-x64",
+    [string] $PackageRoot = "$PSScriptRoot\..\artifacts\.offline-staging\UnityMCPHub-0.1.4-win-x64",
     [int] $Port = 18080
 )
 
