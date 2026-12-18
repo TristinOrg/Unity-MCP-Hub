@@ -8,7 +8,7 @@ namespace Tristin.MCPManager.Core.Mcp;
 /// </summary>
 public sealed class CoplayMcpServer : IAsyncDisposable
 {
-    public const string PackageVersion = "10.1.0";
+    public const string PackageVersion = "10.3.0";
 
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(2) };
     private readonly Uri _endpoint;

@@ -9,7 +9,7 @@ namespace Tristin.MCPManager.Unity;
 public sealed class CoplayPackageCache : IDisposable
 {
     public const string PackageName    = "com.coplaydev.unity-mcp";
-    public const string PackageVersion = "10.1.0";
+    public const string PackageVersion = "10.3.0";
 
     private const string IntegrationRelativePath = "Editor/HubIntegration/HubAutoConnect.cs";
     private const string IntegrationSource = """

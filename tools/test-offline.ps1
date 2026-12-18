@@ -1,5 +1,5 @@
 param(
-    [string] $PackageRoot = "$PSScriptRoot\..\artifacts\.offline-staging\UnityMCPHub-0.1.4-win-x64",
+    [string] $PackageRoot = "$PSScriptRoot\..\artifacts\.offline-staging\UnityMCPHub-0.2.0-win-x64",
     [int] $Port = 18080
 )
 
@@ -33,7 +33,7 @@ try
         try
         {
             $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 1
-            if ($health.version -eq "10.1.0")
+            if ($health.version -eq "10.3.0")
             {
                 break
             }
@@ -47,7 +47,7 @@ try
         }
     }
 
-    if ($health.version -ne "10.1.0")
+    if ($health.version -ne "10.3.0")
     {
         Get-Content -LiteralPath $standardError -Tail 40
         throw "Bundled Coplay Server failed its offline health check."

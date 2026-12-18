@@ -1,5 +1,5 @@
 param(
-    [string] $Version = "0.1.4",
+    [string] $Version = "0.2.0",
     [string] $RuntimeIdentifier = "win-x64"
 )
 
@@ -13,7 +13,7 @@ $stagingRoot    = Join-Path $artifactsRoot ".offline-staging"
 $publishRoot    = Join-Path $stagingRoot $packageName
 $archivePath    = Join-Path $artifactsRoot "$packageName.zip"
 $checksumPath   = "$archivePath.sha256"
-$coplayVersion  = "10.1.0"
+$coplayVersion  = "10.3.0"
 $coplayPackage  = Join-Path $env:LOCALAPPDATA "Tristin.MCPManager\packages\com.coplaydev.unity-mcp\$coplayVersion"
 
 if (!(Test-Path -LiteralPath (Join-Path $coplayPackage "package.json")))
