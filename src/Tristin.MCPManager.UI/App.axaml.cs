@@ -42,11 +42,17 @@ public partial class App : Application
             };
             void ShowHub(object? sender, EventArgs args)
             {
-                window.Show();
                 window.WindowState = WindowState.Normal;
+                window.Show();
                 window.Activate();
             }
 
+            window.PropertyChanged += (_, args) =>
+            {
+                if (args.Property == Window.WindowStateProperty &&
+                    window.WindowState == WindowState.Minimized && vm.MinimizeToTray)
+                    window.Hide();
+            };
             tray.Clicked += ShowHub;
             show.Click += ShowHub;
             exit.Click += (_, _) => desktop.TryShutdown();

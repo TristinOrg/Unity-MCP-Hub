@@ -48,6 +48,9 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _closeToTray;
 
+    [ObservableProperty]
+    private bool _minimizeToTray;
+
     private readonly Dictionary<EditorInstance, CoplayActivityLog> _activityLogs = [];
 
     [ObservableProperty]

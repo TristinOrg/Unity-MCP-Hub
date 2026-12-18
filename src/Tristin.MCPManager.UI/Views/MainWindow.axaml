@@ -64,8 +64,12 @@
                     </Grid>
                 </Border>
 
-                <CheckBox Grid.Row="4" Content="Close to system tray" FontSize="12"
-                          IsChecked="{Binding CloseToTray}" ToolTip.Tip="Use Exit in the tray menu to disconnect and quit."/>
+                <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="12">
+                    <CheckBox Content="Close to system tray" FontSize="12" IsChecked="{Binding CloseToTray}"
+                              ToolTip.Tip="Use Exit in the tray menu to disconnect and quit."/>
+                    <CheckBox Content="Minimize to tray" FontSize="12" IsChecked="{Binding MinimizeToTray}"
+                              ToolTip.Tip="Use Show Hub in the tray menu to restore the window."/>
+                </StackPanel>
                 <Grid Grid.Row="3" ColumnDefinitions="*,*" ColumnSpacing="8">
                     <Button Content="Connect" Command="{Binding ConnectCommand}" Classes="accent"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,8"/>
