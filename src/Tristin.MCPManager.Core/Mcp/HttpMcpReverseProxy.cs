@@ -94,6 +94,12 @@ public sealed class HttpMcpReverseProxy : IAsyncDisposable
                 context.Response.StatusDescription = upstreamResponse.ReasonPhrase;
             CopyResponseHeaders(upstreamResponse, context.Response);
 
+            if (upstreamResponse.Content.Headers.ContentLength == 0)
+            {
+                context.Response.ContentLength64 = 0;
+                return;
+            }
+
             await using var responseStream = await upstreamResponse.Content.ReadAsStreamAsync(cancellationToken);
             await responseStream.CopyToAsync(context.Response.OutputStream, cancellationToken);
         }
@@ -143,7 +149,7 @@ public sealed class HttpMcpReverseProxy : IAsyncDisposable
     {
         foreach (var header in source.Headers.Concat(source.Content.Headers))
         {
-            if (HopByHopHeaders.Contains(header.Key))
+            if (HopByHopHeaders.Contains(header.Key) || header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             try { destination.Headers[header.Key] = string.Join(",", header.Value); }
